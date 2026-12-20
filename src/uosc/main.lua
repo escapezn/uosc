@@ -220,9 +220,9 @@ config = {
 				if name and color
 					and name:match('^[a-zA-Z0-9_]+$') and color:match('^[a-fA-F0-9]+$')
 					and (#color == 6 or #color == 8) then
-					local range = serialize_rgba(name_color[2])
-					range.patterns = alt_patterns[name]
-					ranges[name_color[1]] = range
+					local range = serialize_rgba(color)
+					range.patterns = alt_patterns[name] or {name}
+					ranges[name] = range
 				end
 			end
 		end
@@ -698,7 +698,7 @@ mp.observe_property('track-list', 'native', function(name, value)
 	Elements:trigger('dispositions')
 end)
 mp.observe_property('editions', 'number', function(_, editions)
-	if editions then set_state('has_many_edition', editions > 1) end
+	set_state('has_many_edition', editions and editions > 1)
 	Elements:trigger('dispositions')
 end)
 mp.observe_property('chapter-list', 'native', function(_, chapters)
@@ -953,12 +953,33 @@ bind_command('show-in-directory', function()
 
 		-- Fallback opens the folder with xdg-open instead
 		if result.status ~= 0 then
-			utils.subprocess({args = {'xdg-open', serialize_path(state.path).dirname}, cancellable = false})
+			utils.subprocess_detached({args = {'xdg-open', serialize_path(state.path).dirname}, cancellable = false})
 		end
 	end
 end)
 bind_command('stream-quality', open_stream_quality_menu)
-bind_command('open-file', open_open_file_menu)
+bind_command('open-file', function()
+	local directory
+	local active_file
+
+	if state.path == nil or is_protocol(state.path) then
+		directory = options.default_directory
+		active_file = nil
+	else
+		local serialized = serialize_path(state.path)
+		if serialized then
+			directory = serialized.dirname
+			active_file = serialized.path
+		end
+	end
+
+	if not directory then
+		msg.error('Couldn\'t serialize path "' .. state.path .. '".')
+		return
+	end
+
+	open_open_file_menu(directory, active_file)
+end)
 bind_command('shuffle', function()
 	set_state('shuffle', not state.shuffle)
 	mp.osd_message(state.shuffle and t('Shuffle ON') or t('Shuffle OFF'))
@@ -1085,6 +1106,9 @@ end)
 
 --[[ MESSAGE HANDLERS ]]
 
+mp.register_script_message('open-file-menu', function(directory, active_file)
+	open_open_file_menu(directory, active_file)
+end)
 mp.register_script_message('show-submenu', function(id) toggle_menu_with_items({submenu = id}) end)
 mp.register_script_message('show-submenu-blurred', function(id)
 	toggle_menu_with_items({submenu = id, mouse_nav = true})
@@ -1125,7 +1149,7 @@ mp.register_script_message('menu-action', function(name, ...)
 	if menu then
 		local method = ({
 			['search-cancel'] = 'search_cancel',
-			['search-query-update'] = 'search_query_update',
+			['search-query-update'] = 'search_query_replace',
 		})[name]
 		if method then menu[method](menu, ...) end
 	end
